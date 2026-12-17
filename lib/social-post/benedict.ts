@@ -184,30 +184,43 @@ export async function renderBenedictPost(input: RenderInput): Promise<Blob[]> {
       y += textBlock(ctx, heading, 540, y, 900, title.family, 116, 114, 2, orange, true) + 35;
       const showDetails = input.format !== "reel" && (!isCarousel || Boolean(special));
       const items = special ? [special] : input.specials.slice(0, BENEDICT_MAX_SPECIALS);
-      const split = Boolean(photo && index === 0 && showDetails && items.length);
       const footerY = input.format === "reel" ? 1372 : vertical ? 1512 : 1195;
-      let photoArea: Rect | undefined;
-      if (photo && index === 0) {
-        const slot = split
-          ? { x: 44, y, w: 352, h: footerY - y - 45 }
-          : { x: 122, y, w: 836, h: footerY - y - 106 };
-        photoArea = fitPhoto(photo, slot);
-        drawPhotoFrame(ctx, photoArea);
-        if (!split) y = photoArea.y + photoArea.h + photoInset + 28;
-      }
-      if (showDetails && items.length) {
-        const x = split ? 440 : 108;
-        const width = split ? 596 : 864;
-        const center = x + width / 2;
-        const gap = 24;
-        const available = footerY - y - 45;
+      const available = footerY - y - 45;
+      const featuredPhoto = index === 0 ? photo : null;
+      const hasDetails = showDetails && items.length > 0;
+      const gap = 24;
+      const descriptionOffset = special ? 14 : 56;
+      const measureRows = (width: number) => {
         const rowBudget = Math.floor((available - gap * (items.length - 1)) / items.length);
-        const descriptionOffset = special ? 14 : 56;
         const maxLines = Math.max(1, Math.min(special ? 5 : 3, Math.floor((rowBudget - descriptionOffset) / 37)));
         ctx.font = `400 32px "${body.family}"`;
         const rowHeights = items.map((item) => descriptionOffset + 37 * linesFor(ctx, item.description?.slice(0, 210) || "", width, maxLines).length);
         const groupHeight = rowHeights.reduce((sum, height) => sum + height, 0) + gap * (items.length - 1);
-        y += Math.max(0, Math.floor((available - groupHeight) / 2));
+        return { maxLines, rowHeights, groupHeight };
+      };
+      const fullRows = hasDetails ? measureRows(864) : undefined;
+      const photoGap = 32;
+      const stacked = Boolean(featuredPhoto && fullRows && featuredPhoto.naturalWidth >= featuredPhoto.naturalHeight
+        && available - fullRows.groupHeight - photoGap >= 300);
+      const split = Boolean(featuredPhoto && hasDetails && !stacked);
+      let photoArea: Rect | undefined;
+      if (featuredPhoto) {
+        const slot = split
+          ? { x: 44, y, w: 484, h: available }
+          : { x: 56, y, w: 968, h: available - (stacked ? fullRows!.groupHeight + photoGap : 61) };
+        photoArea = fitPhoto(featuredPhoto, slot);
+        drawPhotoFrame(ctx, photoArea);
+      }
+      if (fullRows) {
+        const x = split ? 560 : 108;
+        const width = split ? 476 : 864;
+        const center = x + width / 2;
+        const { maxLines, rowHeights, groupHeight } = split ? measureRows(width) : fullRows;
+        if (stacked && photoArea) {
+          y = photoArea.y + photoArea.h + photoInset + 2 + photoGap;
+        } else {
+          y += Math.max(0, Math.floor((available - groupHeight) / 2));
+        }
         for (const [i, item] of items.entries()) {
           ctx.fillStyle = white;
           ctx.fillRect(x, y, width, 2);
@@ -216,7 +229,7 @@ export async function renderBenedictPost(input: RenderInput): Promise<Blob[]> {
           y += rowHeights[i] + gap;
         }
       } else if (input.tagline?.trim()) {
-        textBlock(ctx, input.tagline.trim().slice(0, 100), 540, Math.min(y, footerY - 107), 840, body.family, 39, 46, 2, white, true);
+        textBlock(ctx, input.tagline.trim().slice(0, 100), 540, Math.min(photoArea ? photoArea.y + photoArea.h + photoInset + 28 : y, footerY - 107), 840, body.family, 39, 46, 2, white, true);
       }
       // The footer label stays within the centered profile-grid crop on Reel covers.
       ctx.font = `400 36px "${body.family}"`;
