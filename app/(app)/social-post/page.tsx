@@ -322,8 +322,9 @@ export default function SocialPostPage() {
             {photoUrl && (
               <div className="relative w-full h-40 rounded-md overflow-hidden border">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={displaySrc(photoUrl)} alt="Selected" className="w-full h-full object-cover" />
+                <img src={displaySrc(photoUrl)} alt="Selected" className={`w-full h-full ${benedict ? "object-contain" : "object-cover"}`} />
                 <button
+                  aria-label="Remove selected photo"
                   onClick={() => setPhotoUrl(null)}
                   className="absolute top-2 right-2 bg-black/60 text-white rounded-full p-1"
                 >
@@ -427,11 +428,12 @@ export default function SocialPostPage() {
             </div>
             {benedict ? (
               <div className="space-y-4 border-t pt-4">
-                <div className="flex flex-wrap gap-3 text-xs" aria-label="Fixed theme colors">
+                <div className="flex flex-wrap gap-3 text-xs" aria-label="Graphic colors">
                   {Object.entries(BENEDICT_PALETTE).map(([name, color]) => (
                     <span key={name} className="flex items-center gap-1.5"><span className="w-4 h-4 rounded-full border" style={{ backgroundColor: color }} />{color}</span>
                   ))}
                 </div>
+                <p className="text-xs text-muted-foreground">These colors apply to the design only. The full photo keeps its original colors and proportions. Use a high-resolution photo for the sharpest export.</p>
                 <div className="space-y-1">
                   <Label htmlFor="benedict-format">Format</Label>
                   <Select value={format} onValueChange={(value) => setFormat(value as BenedictFormat)}>

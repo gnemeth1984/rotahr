@@ -70,30 +70,23 @@ async function readImage(source: string | Blob, label: string): Promise<HTMLImag
 
 const { charcoal, orange, white } = BENEDICT_PALETTE;
 const rgb = [[34, 34, 34], [228, 93, 29], [255, 255, 255]] as const;
-const matrix = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-
-// Palette-map pixels after compositing, so anti-aliasing and uploaded art cannot
-// introduce off-palette colors. Dither only the photograph to preserve texture.
-function lockPalette(ctx: CanvasRenderingContext2D, photo?: { x: number; y: number; w: number; h: number }) {
+// Lock the artwork to the theme palette before adding the full-color photo.
+function lockPalette(ctx: CanvasRenderingContext2D) {
   const { width, height } = ctx.canvas;
   const image = ctx.getImageData(0, 0, width, height);
   const p = image.data;
-  for (let y = 0, i = 0; y < height; y++) {
-    for (let x = 0; x < width; x++, i += 4) {
-      if (rgb.some(([r, g, b]) => p[i] === r && p[i+1] === g && p[i+2] === b)) continue;
-      const grain = photo && x >= photo.x && x < photo.x + photo.w && y >= photo.y && y < photo.y + photo.h
-        ? (matrix[(y & 3) * 4 + (x & 3)] - 7.5) * 9 : 0;
-      let choice = rgb[0] as readonly number[];
-      let best = Infinity;
-      for (const candidate of rgb) {
-        const r = p[i] + grain - candidate[0];
-        const g = p[i+1] + grain - candidate[1];
-        const b = p[i+2] + grain - candidate[2];
-        const distance = 0.33 * r * r + 0.52 * g * g + 0.15 * b * b;
-        if (distance < best) { best = distance; choice = candidate; }
-      }
-      p[i] = choice[0]; p[i+1] = choice[1]; p[i+2] = choice[2];
+  for (let i = 0; i < p.length; i += 4) {
+    if (rgb.some(([r, g, b]) => p[i] === r && p[i+1] === g && p[i+2] === b)) continue;
+    let choice = rgb[0] as readonly number[];
+    let best = Infinity;
+    for (const candidate of rgb) {
+      const r = p[i] - candidate[0];
+      const g = p[i+1] - candidate[1];
+      const b = p[i+2] - candidate[2];
+      const distance = 0.33 * r * r + 0.52 * g * g + 0.15 * b * b;
+      if (distance < best) { best = distance; choice = candidate; }
     }
+    p[i] = choice[0]; p[i+1] = choice[1]; p[i+2] = choice[2];
   }
   ctx.putImageData(image, 0, 0);
 }
@@ -133,16 +126,20 @@ function textBlock(ctx: CanvasRenderingContext2D, text: string, x: number, y: nu
   return lines.length * lineHeight;
 }
 
-function drawPhoto(ctx: CanvasRenderingContext2D, img: HTMLImageElement,
-  x: number, y: number, w: number, h: number) {
-  ctx.save();
+type Rect = { x: number; y: number; w: number; h: number };
+const photoInset = 8;
+
+function fitPhoto(img: HTMLImageElement, slot: Rect): Rect {
+  const margin = 2 * (photoInset + 2); // Include the frame's outer stroke.
+  const scale = Math.min(1, (slot.w - margin) / img.naturalWidth, (slot.h - margin) / img.naturalHeight);
+  const w = Math.max(1, Math.round(img.naturalWidth * scale));
+  const h = Math.max(1, Math.round(img.naturalHeight * scale));
+  return { x: Math.round(slot.x + (slot.w - w) / 2), y: Math.round(slot.y + (slot.h - h) / 2), w, h };
+}
+
+function drawPhotoFrame(ctx: CanvasRenderingContext2D, { x, y, w, h }: Rect) {
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 43);
-  ctx.clip();
-  const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
-  const sw = w / scale, sh = h / scale;
-  ctx.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, x, y, w, h);
-  ctx.restore();
+  ctx.roundRect(x - photoInset, y - photoInset, w + 2 * photoInset, h + 2 * photoInset, 24);
   ctx.strokeStyle = white;
   ctx.lineWidth = 4;
   ctx.stroke();
@@ -189,26 +186,34 @@ export async function renderBenedictPost(input: RenderInput): Promise<Blob[]> {
       const items = special ? [special] : input.specials.slice(0, BENEDICT_MAX_SPECIALS);
       const split = Boolean(photo && index === 0 && showDetails && items.length);
       const footerY = input.format === "reel" ? 1372 : vertical ? 1512 : 1195;
-      let photoArea: { x: number; y: number; w: number; h: number } | undefined;
+      let photoArea: Rect | undefined;
       if (photo && index === 0) {
-        photoArea = split
-          ? { x: -46, y, w: 388, h: Math.max(260, footerY - y - 54) }
-          : { x: 122, y, w: 836, h: Math.max(235, footerY - y - 106) };
-        drawPhoto(ctx, photo, photoArea.x, photoArea.y, photoArea.w, photoArea.h);
-        if (!split) y += photoArea.h + 35;
+        const slot = split
+          ? { x: 44, y, w: 352, h: footerY - y - 45 }
+          : { x: 122, y, w: 836, h: footerY - y - 106 };
+        photoArea = fitPhoto(photo, slot);
+        drawPhotoFrame(ctx, photoArea);
+        if (!split) y = photoArea.y + photoArea.h + photoInset + 28;
       }
       if (showDetails && items.length) {
-        const x = split ? 390 : 108;
-        const width = split ? 620 : 864;
-        const row = Math.min(special ? 250 : 190, Math.floor((footerY - y - 45) / items.length));
-        for (const item of items) {
+        const x = split ? 440 : 108;
+        const width = split ? 596 : 864;
+        const center = x + width / 2;
+        const gap = 24;
+        const available = footerY - y - 45;
+        const rowBudget = Math.floor((available - gap * (items.length - 1)) / items.length);
+        const descriptionOffset = special ? 14 : 56;
+        const maxLines = Math.max(1, Math.min(special ? 5 : 3, Math.floor((rowBudget - descriptionOffset) / 37)));
+        ctx.font = `400 32px "${body.family}"`;
+        const rowHeights = items.map((item) => descriptionOffset + 37 * linesFor(ctx, item.description?.slice(0, 210) || "", width, maxLines).length);
+        const groupHeight = rowHeights.reduce((sum, height) => sum + height, 0) + gap * (items.length - 1);
+        y += Math.max(0, Math.floor((available - groupHeight) / 2));
+        for (const [i, item] of items.entries()) {
           ctx.fillStyle = white;
           ctx.fillRect(x, y, width, 2);
-          let lineY = y + 14;
-          if (!special) lineY += textBlock(ctx, item.title.slice(0, 80).toUpperCase(), x, lineY, width, body.family, 35, 40, 1, white, false, !input.bodyFont) + 2;
-          const availableLines = Math.max(1, Math.min(special ? 5 : 3, Math.floor((y + row - lineY - 8) / 37)));
-          if (item.description) textBlock(ctx, item.description.slice(0, 210), x, lineY, width, body.family, 32, 37, availableLines, white);
-          y += row;
+          if (!special) textBlock(ctx, item.title.slice(0, 80).toUpperCase(), center, y + 14, width, body.family, 35, 40, 1, white, true, !input.bodyFont);
+          if (item.description) textBlock(ctx, item.description.slice(0, 210), center, y + descriptionOffset, width, body.family, 32, 37, maxLines, white, true);
+          y += rowHeights[i] + gap;
         }
       } else if (input.tagline?.trim()) {
         textBlock(ctx, input.tagline.trim().slice(0, 100), 540, Math.min(y, footerY - 107), 840, body.family, 39, 46, 2, white, true);
@@ -222,7 +227,11 @@ export async function renderBenedictPost(input: RenderInput): Promise<Blob[]> {
       ctx.beginPath(); ctx.roundRect(pillX, footerY, pill, 63, 32); ctx.fill();
       textBlock(ctx, footer, pillX + pill / 2, footerY + 11, pill - 54, body.family, 36, 43, 1, charcoal, true);
       if (isCarousel) textBlock(ctx, `${index + 1} / ${panels.length}`, 950, footerY + 12, 120, body.family, 30, 36, 1, white, true);
-      lockPalette(ctx, photoArea);
+      lockPalette(ctx);
+      if (photo && photoArea) {
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(photo, photoArea.x, photoArea.y, photoArea.w, photoArea.h);
+      }
       result.push(await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("PNG export failed.")), "image/png")));
     }
     return result;
