@@ -53,6 +53,11 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
+    // Local Benedict export keeps uploaded fonts and logos in the browser, but
+    // must pass the same session, role, and write-access gates as other styles.
+    if (body?.intent === "benedict-local-export") {
+      return new NextResponse(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+    }
     const {
       photoUrl,
       templateId,

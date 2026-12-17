@@ -1,8 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useSession } from "next-auth/react";
-import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -18,6 +16,7 @@ import {
 } from "@/components/ui/select";
 import { Megaphone, Upload, ImageIcon, Plus, Trash2, Loader2, Download, Sparkles, X, Share2 } from "lucide-react";
 import { TEMPLATE_OPTIONS, ACCENT_PRESETS, type SocialPostTemplateId } from "@/lib/social-post/types";
+import { BENEDICT_FORMATS, BENEDICT_MAX_SPECIALS, BENEDICT_PALETTE, renderBenedictPost, type BenedictFormat } from "@/lib/social-post/benedict";
 
 interface DishOption {
   id: string;
@@ -48,8 +47,6 @@ function displaySrc(url: string | null): string {
 }
 
 export default function SocialPostPage() {
-  const { data: session } = useSession();
-
   const [businessName, setBusinessName] = useState("Our Place");
   const [dishes, setDishes] = useState<DishOption[]>([]);
   const [specialOptions, setSpecialOptions] = useState<MenuSpecialOption[]>([]);
@@ -73,11 +70,25 @@ export default function SocialPostPage() {
   // Style
   const [templateId, setTemplateId] = useState<SocialPostTemplateId>("classic");
   const [accentIdx, setAccentIdx] = useState(0);
+  const [benedict, setBenedict] = useState(false);
+  const [format, setFormat] = useState<BenedictFormat>("feed");
+  const [logo, setLogo] = useState<File>();
+  const [titleFont, setTitleFont] = useState<File>();
+  const logoInputRef = useRef<HTMLInputElement>(null);
+  const titleFontInputRef = useRef<HTMLInputElement>(null);
+  const [bodyFont, setBodyFont] = useState<File>();
+  const [useCondensed, setUseCondensed] = useState(false);
+  const [usePreviewFont, setUsePreviewFont] = useState(false);
+
 
   // Generation
   const [generating, setGenerating] = useState(false);
-  const [resultUrl, setResultUrl] = useState<string | null>(null);
-  const [resultBlob, setResultBlob] = useState<Blob | null>(null);
+  const [results, setResults] = useState<{ blob: Blob; url: string; filename: string }[]>([]);
+  const [slide, setSlide] = useState(0);
+  const activeResult = results[slide];
+  const resultUrl = activeResult?.url;
+  const resultFilename = activeResult?.filename;
+  useEffect(() => () => results.forEach(({ url }) => URL.revokeObjectURL(url)), [results]);
   const [sharing, setSharing] = useState(false);
   const [shareUnsupported, setShareUnsupported] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -150,18 +161,50 @@ export default function SocialPostPage() {
   }
 
   async function generate() {
-    if (!photoUrl) {
+    if (!benedict && !photoUrl) {
       setError("Pick or upload a photo first.");
       return;
     }
-    if (lines.length === 0) {
+    if ((!benedict || format === "carousel") && lines.length === 0) {
       setError("Add at least one special.");
+      return;
+    }
+    if (benedict && format !== "reel" && lines.length > BENEDICT_MAX_SPECIALS) {
+      setError(`Benedict Social supports up to ${BENEDICT_MAX_SPECIALS} specials per export.`);
+      return;
+    }
+    if (benedict && useCondensed && !bodyFont) {
+      setError("Attach Times New Roman MT Condensed, or switch back to Arimo.");
       return;
     }
     setError(null);
     setGenerating(true);
-    setResultUrl(null);
+    setResults([]);
+    setSlide(0);
+    setShareUnsupported(false);
     try {
+      if (benedict) {
+        if (!titleFont && !usePreviewFont) throw new Error("Attach your Benedict font or select the preview font.");
+        const access = await fetch("/api/social-post/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ intent: "benedict-local-export" }),
+        });
+        if (access.status !== 204) {
+          const data = await access.json().catch(() => ({}));
+          throw new Error(data.message || data.error || "Social Post export is unavailable.");
+        }
+        const blobs = await renderBenedictPost({
+          format, headline, businessName, tagline, specials: lines,
+          photoSrc: photoUrl ? displaySrc(photoUrl) : undefined,
+          logo, titleFont, bodyFont: useCondensed ? bodyFont : undefined, usePreviewFont,
+        });
+        setResults(blobs.map((blob, index) => ({
+          blob, url: URL.createObjectURL(blob),
+          filename: `benedict-${format}${blobs.length > 1 ? `-${index + 1}` : ""}.png`,
+        })));
+        return;
+      }
       const preset = ACCENT_PRESETS[accentIdx];
       const hashtags = hashtagsInput
         .split(/[\s,]+/)
@@ -188,9 +231,7 @@ export default function SocialPostPage() {
         throw new Error(data.error || "Failed to generate image");
       }
       const blob = await res.blob();
-      setResultBlob(blob);
-      setResultUrl(URL.createObjectURL(blob));
-      setShareUnsupported(false);
+      setResults([{ blob, url: URL.createObjectURL(blob), filename: "rotahr-social-post.png" }]);
     } catch (e: any) {
       setError(e.message || "Failed to generate image");
     } finally {
@@ -199,11 +240,11 @@ export default function SocialPostPage() {
   }
 
   async function shareImage() {
-    if (!resultBlob) return;
+    if (!activeResult) return;
     setError(null);
     setSharing(true);
     try {
-      const file = new File([resultBlob], "rotahr-social-post.png", { type: "image/png" });
+      const file = new File([activeResult.blob], activeResult.filename, { type: "image/png" });
       const shareText = tagline || headline || "Check out our specials!";
 
       if (typeof navigator !== "undefined" && (navigator as any).canShare?.({ files: [file] })) {
@@ -240,7 +281,7 @@ export default function SocialPostPage() {
           {/* Photo */}
           <Card className="p-4 space-y-3">
             <Label className="text-base font-semibold flex items-center gap-2">
-              <ImageIcon className="w-4 h-4" /> Photo
+              <ImageIcon className="w-4 h-4" /> Photo{benedict ? " (optional)" : ""}
             </Label>
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
@@ -363,13 +404,20 @@ export default function SocialPostPage() {
           {/* Style */}
           <Card className="p-4 space-y-3">
             <Label className="text-base font-semibold">Style</Label>
+            <button type="button" aria-pressed={benedict} onClick={() => { setBenedict(true); setError(null); }}
+              className={`w-full text-left border rounded-md p-3 ${benedict ? "border-orange-500 bg-orange-50" : "border-muted"}`}>
+              <p className="font-medium text-sm">Benedict Social</p>
+              <p className="text-xs text-muted-foreground">Orange script, charcoal layout and optional logo. Post, carousel, Story or Reel cover.</p>
+            </button>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto pr-1">
               {TEMPLATE_OPTIONS.map((t) => (
                 <button
                   key={t.id}
-                  onClick={() => setTemplateId(t.id)}
+                  type="button"
+                  aria-pressed={!benedict && templateId === t.id}
+                  onClick={() => { setTemplateId(t.id); setBenedict(false); setError(null); }}
                   className={`text-left border rounded-md p-3 ${
-                    templateId === t.id ? "border-orange-500 bg-orange-50" : "border-muted"
+                    !benedict && templateId === t.id ? "border-orange-500 bg-orange-50" : "border-muted"
                   }`}
                 >
                   <p className="font-medium text-sm">{t.label}</p>
@@ -377,7 +425,42 @@ export default function SocialPostPage() {
                 </button>
               ))}
             </div>
-            <div>
+            {benedict ? (
+              <div className="space-y-4 border-t pt-4">
+                <div className="flex flex-wrap gap-3 text-xs" aria-label="Fixed theme colors">
+                  {Object.entries(BENEDICT_PALETTE).map(([name, color]) => (
+                    <span key={name} className="flex items-center gap-1.5"><span className="w-4 h-4 rounded-full border" style={{ backgroundColor: color }} />{color}</span>
+                  ))}
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="benedict-format">Format</Label>
+                  <Select value={format} onValueChange={(value) => setFormat(value as BenedictFormat)}>
+                    <SelectTrigger id="benedict-format"><SelectValue /></SelectTrigger>
+                    <SelectContent>{BENEDICT_FORMATS.map((option) => <SelectItem key={option.id} value={option.id}>{option.label}</SelectItem>)}</SelectContent>
+                  </Select>
+                  {format === "carousel" && <p className="text-xs text-muted-foreground">Exports a cover and one downloadable slide per special.</p>}
+                  {format === "reel" && <p className="text-xs text-muted-foreground">Exports a cover image, not a video.</p>}
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="benedict-logo">Add a logo (optional)</Label>
+                  <Input ref={logoInputRef} id="benedict-logo" type="file" accept=".png,.svg,image/png,image/svg+xml" onChange={(event) => setLogo(event.target.files?.[0])} />
+                  <p className="text-xs text-muted-foreground">Transparent PNG or SVG, up to 4 MB. Use an orange or white logo for best results; export maps artwork to the three theme colors.</p>
+                  {logo && <Button type="button" variant="ghost" size="sm" onClick={() => { setLogo(undefined); if (logoInputRef.current) logoInputRef.current.value = ""; }}>Remove {logo.name}</Button>}
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="benedict-font">Benedict title font</Label>
+                  <Input ref={titleFontInputRef} id="benedict-font" type="file" accept=".ttf,.otf" onChange={(event) => setTitleFont(event.target.files?.[0])} />
+                  {titleFont
+                    ? <Button type="button" variant="ghost" size="sm" onClick={() => { setTitleFont(undefined); if (titleFontInputRef.current) titleFontInputRef.current.value = ""; }}>Remove {titleFont.name}</Button>
+                    : <label className="flex items-start gap-2 text-xs text-muted-foreground"><input type="checkbox" className="mt-0.5" checked={usePreviewFont} onChange={(event) => setUsePreviewFont(event.target.checked)} /> Use Oooh Baby for preview instead. This is not the Benedict font.</label>}
+                </div>
+                <div className="space-y-1">
+                  <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={useCondensed} onChange={(event) => setUseCondensed(event.target.checked)} /> Use Times New Roman MT Condensed instead of Arimo</label>
+                  {useCondensed && <div className="space-y-1"><Label htmlFor="benedict-body-font">Times New Roman MT Condensed font</Label><Input id="benedict-body-font" type="file" accept=".ttf,.otf" onChange={(event) => setBodyFont(event.target.files?.[0])} />{bodyFont && <p className="text-xs text-muted-foreground">Selected: {bodyFont.name}</p>}</div>}
+                  <p className="text-xs text-muted-foreground">Logo and font attachments stay in this browser session. Attach a licensed font file for an exact match.</p>
+                </div>
+              </div>
+            ) : <div>
               <Label className="text-xs mb-1 block">Color theme</Label>
               <Select value={String(accentIdx)} onValueChange={(v) => setAccentIdx(Number(v))}>
                 <SelectTrigger>
@@ -391,14 +474,14 @@ export default function SocialPostPage() {
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </div>}
           </Card>
 
-          {error && <p className="text-sm text-red-500">{error}</p>}
+          {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
 
           <Button onClick={generate} disabled={generating || loadingOptions} className="w-full" size="lg">
             {generating ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Sparkles className="w-4 h-4 mr-2" />}
-            Generate image
+            {benedict && format === "carousel" ? "Generate carousel" : "Generate image"}
           </Button>
         </div>
 
@@ -415,17 +498,18 @@ export default function SocialPostPage() {
               </p>
             )}
           </Card>
+          {results.length > 1 && (
+            <div className="flex flex-wrap gap-2" aria-label="Carousel slides">
+              {results.map(({ filename }, index) => <Button type="button" variant={slide === index ? "default" : "outline"} size="sm" aria-pressed={slide === index} key={filename} onClick={() => setSlide(index)}>{index === 0 ? "Cover" : `Slide ${index + 1}`}</Button>)}
+            </div>
+          )}
           {resultUrl && (
             <div className="flex gap-2">
               <Button onClick={shareImage} disabled={sharing} className="flex-1">
                 {sharing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Share2 className="w-4 h-4 mr-2" />}
                 Share
               </Button>
-              <a href={resultUrl} download="rotahr-social-post.png" className="flex-1">
-                <Button variant="outline" className="w-full">
-                  <Download className="w-4 h-4 mr-2" /> Download
-                </Button>
-              </a>
+              <Button asChild variant="outline" className="flex-1"><a href={resultUrl} download={resultFilename}><Download className="w-4 h-4 mr-2" /> Download</a></Button>
             </div>
           )}
           <p className="text-xs text-muted-foreground">
@@ -444,11 +528,7 @@ export default function SocialPostPage() {
               {sharing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Share2 className="w-4 h-4 mr-2" />}
               Share
             </Button>
-            <a href={resultUrl} download="rotahr-social-post.png" className="flex-1">
-              <Button variant="outline" className="w-full">
-                <Download className="w-4 h-4 mr-2" /> Download
-              </Button>
-            </a>
+            <Button asChild variant="outline" className="flex-1"><a href={resultUrl} download={resultFilename}><Download className="w-4 h-4 mr-2" /> Download</a></Button>
           </div>
         </div>
       )}
