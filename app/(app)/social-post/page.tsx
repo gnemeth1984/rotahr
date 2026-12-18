@@ -18,6 +18,8 @@ import { Megaphone, Upload, ImageIcon, Plus, Trash2, Loader2, Download, Sparkles
 import { TEMPLATE_OPTIONS, ACCENT_PRESETS, type SocialPostTemplateId } from "@/lib/social-post/types";
 import { BENEDICT_FORMATS, BENEDICT_MAX_SPECIALS, BENEDICT_PALETTE, renderBenedictPost, type BenedictFormat } from "@/lib/social-post/benedict";
 
+const HEADLINE_PRESETS = ["Today's Specials", "Join us for a Feast", "This Weekend's Specials", "Sunday Roast"] as const;
+
 interface DishOption {
   id: string;
   name: string;
@@ -63,7 +65,7 @@ export default function SocialPostPage() {
   const [customDesc, setCustomDesc] = useState("");
 
   // Copy
-  const [headline, setHeadline] = useState("Today's Specials");
+  const [headline, setHeadline] = useState<string>(HEADLINE_PRESETS[0]);
   const [tagline, setTagline] = useState("Come for a drink and a bite!");
   const [hashtagsInput, setHashtagsInput] = useState("");
 
@@ -78,7 +80,6 @@ export default function SocialPostPage() {
   const titleFontInputRef = useRef<HTMLInputElement>(null);
   const [bodyFont, setBodyFont] = useState<File>();
   const [useCondensed, setUseCondensed] = useState(false);
-  const [usePreviewFont, setUsePreviewFont] = useState(false);
 
 
   // Generation
@@ -184,7 +185,6 @@ export default function SocialPostPage() {
     setShareUnsupported(false);
     try {
       if (benedict) {
-        if (!titleFont && !usePreviewFont) throw new Error("Attach your Benedict font or select the preview font.");
         const access = await fetch("/api/social-post/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -197,7 +197,7 @@ export default function SocialPostPage() {
         const blobs = await renderBenedictPost({
           format, headline, tagline, specials: lines,
           photoSrc: photoUrl ? displaySrc(photoUrl) : undefined,
-          logo, titleFont, bodyFont: useCondensed ? bodyFont : undefined, usePreviewFont,
+          logo, titleFont, bodyFont: useCondensed ? bodyFont : undefined,
         });
         setResults(blobs.map((blob, index) => ({
           blob, url: URL.createObjectURL(blob),
@@ -388,9 +388,20 @@ export default function SocialPostPage() {
           {/* Copy */}
           <Card className="p-4 space-y-3">
             <Label className="text-base font-semibold">Wording</Label>
-            <div>
-              <Label className="text-xs">Headline</Label>
-              <Input value={headline} onChange={(e) => setHeadline(e.target.value)} />
+            <div className="space-y-2">
+              {benedict && (
+                <div>
+                  <Label htmlFor="social-headline-preset" className="text-xs">Headline preset</Label>
+                  <Select value={HEADLINE_PRESETS.find((preset) => preset === headline) ?? ""} onValueChange={setHeadline}>
+                    <SelectTrigger id="social-headline-preset"><SelectValue placeholder="Choose a headline" /></SelectTrigger>
+                    <SelectContent>{HEADLINE_PRESETS.map((preset) => <SelectItem key={preset} value={preset}>{preset}</SelectItem>)}</SelectContent>
+                  </Select>
+                </div>
+              )}
+              <div>
+                <Label htmlFor="social-headline" className="text-xs">Headline</Label>
+                <Input id="social-headline" value={headline} onChange={(e) => setHeadline(e.target.value)} />
+              </div>
             </div>
             <div>
               <Label className="text-xs">Tagline (optional)</Label>
@@ -450,11 +461,10 @@ export default function SocialPostPage() {
                   {logo && <Button type="button" variant="ghost" size="sm" onClick={() => { setLogo(undefined); if (logoInputRef.current) logoInputRef.current.value = ""; }}>Remove {logo.name}</Button>}
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="benedict-font">Benedict title font</Label>
+                  <Label htmlFor="benedict-font">Upload a different title font (optional)</Label>
+                  <p className="text-xs text-muted-foreground">Oooh Baby is the built-in title font. No upload needed.</p>
                   <Input ref={titleFontInputRef} id="benedict-font" type="file" accept=".ttf,.otf" onChange={(event) => setTitleFont(event.target.files?.[0])} />
-                  {titleFont
-                    ? <Button type="button" variant="ghost" size="sm" onClick={() => { setTitleFont(undefined); if (titleFontInputRef.current) titleFontInputRef.current.value = ""; }}>Remove {titleFont.name}</Button>
-                    : <label className="flex items-start gap-2 text-xs text-muted-foreground"><input type="checkbox" className="mt-0.5" checked={usePreviewFont} onChange={(event) => setUsePreviewFont(event.target.checked)} /> Use Oooh Baby for preview instead. This is not the Benedict font.</label>}
+                  {titleFont && <Button type="button" variant="ghost" size="sm" onClick={() => { setTitleFont(undefined); if (titleFontInputRef.current) titleFontInputRef.current.value = ""; }}>Remove {titleFont.name}</Button>}
                 </div>
                 <div className="space-y-1">
                   <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={useCondensed} onChange={(event) => setUseCondensed(event.target.checked)} /> Use Times New Roman MT Condensed instead of Arimo</label>

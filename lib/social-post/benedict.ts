@@ -20,11 +20,10 @@ type RenderInput = {
   logo?: File;
   titleFont?: File;
   bodyFont?: File;
-  usePreviewFont: boolean;
 };
 
 const ARIMO = "/fonts/social-post/Arimo-Variable.ttf";
-const PREVIEW = "/fonts/social-post/OoohBaby-Regular.ttf";
+const OOOH_BABY = "/fonts/social-post/OoohBaby-Regular.ttf";
 const fonts = new Map<string, Promise<FontFace>>();
 
 function bundledFont(name: string, path: string, descriptors?: FontFaceDescriptors) {
@@ -145,12 +144,11 @@ function drawPhotoFrame(ctx: CanvasRenderingContext2D, { x, y, w, h }: Rect) {
 }
 
 export async function renderBenedictPost(input: RenderInput): Promise<Blob[]> {
-  if (!input.titleFont && !input.usePreviewFont) throw new Error("Attach your Benedict font or select the preview font.");
   if (input.logo && (input.logo.size > 4 * 1024 * 1024 || !/\.(png|svg)$/i.test(input.logo.name))) {
     throw new Error("Choose a PNG or SVG logo no larger than 4 MB.");
   }
   const [title, body, photo, logo] = await Promise.all([
-    input.titleFont ? loadUploadedFont(input.titleFont, `Benedict-${crypto.randomUUID()}`) : bundledFont("RotahrSocialPreview", PREVIEW),
+    input.titleFont ? loadUploadedFont(input.titleFont, `Benedict-${crypto.randomUUID()}`) : bundledFont("RotahrSocialOoohBaby", OOOH_BABY),
     input.bodyFont ? loadUploadedFont(input.bodyFont, `Condensed-${crypto.randomUUID()}`) : bundledFont("RotahrSocialArimo", ARIMO, { weight: "400 700" }),
     input.photoSrc ? readImage(input.photoSrc, "photo") : null,
     input.logo ? readImage(input.logo, "logo") : null,
