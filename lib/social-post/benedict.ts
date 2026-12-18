@@ -14,7 +14,6 @@ export const BENEDICT_MAX_SPECIALS = 6;
 type RenderInput = {
   format: BenedictFormat;
   headline: string;
-  businessName: string;
   tagline?: string;
   specials: SocialPostSpecialInput[];
   photoSrc?: string;
@@ -174,11 +173,13 @@ export async function renderBenedictPost(input: RenderInput): Promise<Blob[]> {
       ctx.fillStyle = charcoal;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       let y = input.format === "reel" ? 430 : vertical ? 250 : 76;
-      if (logo && index === 0) {
+      if (logo) {
         const factor = Math.min(152 / logo.naturalWidth, 104 / logo.naturalHeight);
         const w = logo.naturalWidth * factor, h = logo.naturalHeight * factor;
-        ctx.drawImage(logo, (1080 - w) / 2, y + (104 - h) / 2, w, h);
-        y += 126;
+        // Keep the mark inside the safe area on Stories and the center crop on Reels.
+        const logoY = input.format === "reel" ? 430 : vertical ? 250 : 48;
+        ctx.drawImage(logo, 56, logoY, w, h);
+        y = Math.max(y, logoY + h + 22);
       }
       const heading = (special?.title || input.headline || "Today's Specials").trim().slice(0, 90) || "Today's Specials";
       y += textBlock(ctx, heading, 540, y, 900, title.family, 116, 114, 2, orange, true) + 35;
@@ -231,14 +232,6 @@ export async function renderBenedictPost(input: RenderInput): Promise<Blob[]> {
       } else if (input.tagline?.trim()) {
         textBlock(ctx, input.tagline.trim().slice(0, 100), 540, Math.min(photoArea ? photoArea.y + photoArea.h + photoInset + 28 : y, footerY - 107), 840, body.family, 39, 46, 2, white, true);
       }
-      // The footer label stays within the centered profile-grid crop on Reel covers.
-      ctx.font = `400 36px "${body.family}"`;
-      const footer = linesFor(ctx, input.businessName.trim().slice(0, 90) || "Our Place", 762, 1)[0];
-      const pill = Math.ceil(ctx.measureText(footer).width) + 110;
-      const pillX = input.format === "reel" ? (1080 - pill) / 2 : 56;
-      ctx.fillStyle = white;
-      ctx.beginPath(); ctx.roundRect(pillX, footerY, pill, 63, 32); ctx.fill();
-      textBlock(ctx, footer, pillX + pill / 2, footerY + 11, pill - 54, body.family, 36, 43, 1, charcoal, true);
       if (isCarousel) textBlock(ctx, `${index + 1} / ${panels.length}`, 950, footerY + 12, 120, body.family, 30, 36, 1, white, true);
       lockPalette(ctx);
       if (photo && photoArea) {

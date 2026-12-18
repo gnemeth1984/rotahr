@@ -195,7 +195,7 @@ export default function SocialPostPage() {
           throw new Error(data.message || data.error || "Social Post export is unavailable.");
         }
         const blobs = await renderBenedictPost({
-          format, headline, businessName, tagline, specials: lines,
+          format, headline, tagline, specials: lines,
           photoSrc: photoUrl ? displaySrc(photoUrl) : undefined,
           logo, titleFont, bodyFont: useCondensed ? bodyFont : undefined, usePreviewFont,
         });
@@ -444,9 +444,9 @@ export default function SocialPostPage() {
                   {format === "reel" && <p className="text-xs text-muted-foreground">Exports a cover image, not a video.</p>}
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="benedict-logo">Add a logo (optional)</Label>
+                  <Label htmlFor="benedict-logo">Upload logo (optional)</Label>
                   <Input ref={logoInputRef} id="benedict-logo" type="file" accept=".png,.svg,image/png,image/svg+xml" onChange={(event) => setLogo(event.target.files?.[0])} />
-                  <p className="text-xs text-muted-foreground">Transparent PNG or SVG, up to 4 MB. Use an orange or white logo for best results; export maps artwork to the three theme colors.</p>
+                  <p className="text-xs text-muted-foreground">PNG or SVG, up to 4 MB. Your logo appears in the upper-left of each export. A transparent orange or white logo works best with this palette.</p>
                   {logo && <Button type="button" variant="ghost" size="sm" onClick={() => { setLogo(undefined); if (logoInputRef.current) logoInputRef.current.value = ""; }}>Remove {logo.name}</Button>}
                 </div>
                 <div className="space-y-1">
